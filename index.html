@@ -5,6 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>PyWeb Studio — Python 3 Browser IDE</title>
   <meta name="description" content="Run Python 3 directly in your browser with Pyodide, NumPy, Matplotlib, OpenCV, and pre-bundled NLTK tokenizers. Zero backend required." />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="PyWeb Studio" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23131820'/%3E%3Cpath d='M12 10L6 16l6 6M20 10l6 6-6 6M18 8l-4 16' fill='none' stroke='%23388bfd' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
 
   <!-- Fonts -->
@@ -139,22 +142,71 @@
     <main class="workspace" id="workspace">
       <!-- Editor Pane -->
       <section class="pane pane-editor" id="pane-editor" aria-label="Python code editor">
-        <div class="pane-header">
-          <div class="file-tab">
-            <span class="file-tab-dot" aria-hidden="true"></span>
-            <span class="file-tab-name">main.py</span>
+        <div class="pane-header editor-tabs-header">
+          <div class="editor-tabs-scroll" id="editor-tabs-bar" role="tablist" aria-label="Open Python files">
+            <!-- Dynamically populated tabs (main.py, program2.py, ...) -->
           </div>
-          <div class="pane-header-tools">
-            <div class="font-controls" role="group" aria-label="Editor font size">
-              <button id="btn-font-dec" type="button" class="icon-btn" title="Decrease font size" aria-label="Decrease font size">A−</button>
-              <button id="btn-font-inc" type="button" class="icon-btn" title="Increase font size" aria-label="Increase font size">A+</button>
+          <div class="editor-tabs-actions">
+            <button id="btn-new-file" type="button" class="btn-new-file" title="Create new Python file tab" aria-label="New file">
+              <span aria-hidden="true">+</span>
+              <span>New File</span>
+            </button>
+            <div class="pane-header-tools">
+              <div class="font-controls" role="group" aria-label="Editor font size">
+                <button id="btn-font-dec" type="button" class="icon-btn" title="Decrease font size" aria-label="Decrease font size">A−</button>
+                <button id="btn-font-inc" type="button" class="icon-btn" title="Increase font size" aria-label="Increase font size">A+</button>
+              </div>
+              <button id="btn-copy-code" type="button" class="icon-btn" title="Copy code to clipboard" aria-label="Copy code">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+                  <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+                </svg>
+                <span id="copy-code-text">Copy</span>
+              </button>
             </div>
-            <button id="btn-copy-code" type="button" class="icon-btn" title="Copy code to clipboard" aria-label="Copy code">
+          </div>
+        </div>
+
+        <!-- Export / Title Bar (100% client-side PNG & PDF snapshot) -->
+        <div class="export-bar" aria-label="Title and local export controls">
+          <div class="doc-title-wrap">
+            <label class="sr-only" for="doc-title-input">Optional Title or Question for export</label>
+            <input
+              id="doc-title-input"
+              class="doc-title-input"
+              type="text"
+              maxlength="160"
+              placeholder="Title / Question (optional — defaults to active filename)"
+              autocomplete="off"
+            />
+          </div>
+          <div class="export-actions" role="group" aria-label="Export code and output locally">
+            <button id="btn-export-png" type="button" class="btn btn-secondary btn-sm btn-export" title="Download code + output as PNG (saved locally on device)">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
-                <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                <polyline points="7 10 12 15 17 10"></polyline>
+                <line x1="12" y1="15" x2="12" y2="3"></line>
               </svg>
-              <span id="copy-code-text">Copy</span>
+              <span>Download PNG</span>
+            </button>
+            <button id="btn-export-pdf" type="button" class="btn btn-secondary btn-sm btn-export" title="Download code + output as A4 PDF (saved locally on device)">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+                <polyline points="14 2 14 8 20 8"></polyline>
+                <line x1="12" y1="18" x2="12" y2="12"></line>
+                <polyline points="9 15 12 18 15 15"></polyline>
+              </svg>
+              <span>Download PDF</span>
+            </button>
+            <button id="btn-export-share" type="button" class="btn btn-secondary btn-sm btn-export" title="Share / Save PNG to Photos or Files (iPadOS)">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="18" cy="5" r="3"></circle>
+                <circle cx="6" cy="12" r="3"></circle>
+                <circle cx="18" cy="19" r="3"></circle>
+                <line x1="8.59" y1="13.51" x2="15.42" y2="17.49"></line>
+                <line x1="15.41" y1="6.51" x2="8.59" y2="10.49"></line>
+              </svg>
+              <span>Share</span>
             </button>
           </div>
         </div>
@@ -301,6 +353,9 @@
     </div>
   </div>
 
+  <!-- Toast Notification -->
+  <div id="export-toast" class="export-toast" role="status" aria-live="polite"></div>
+
   <!-- CodeMirror 5 Scripts -->
   <script src="https://cdn.jsdelivr.net/npm/codemirror@5.65.18/lib/codemirror.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/codemirror@5.65.18/mode/python/python.min.js"></script>
@@ -308,6 +363,10 @@
   <script src="https://cdn.jsdelivr.net/npm/codemirror@5.65.18/addon/edit/matchbrackets.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/codemirror@5.65.18/addon/selection/active-line.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/codemirror@5.65.18/addon/comment/comment.min.js"></script>
+
+  <!-- Client-Side Export Libraries (100% local, zero server upload) -->
+  <script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.2/dist/jspdf.umd.min.js"></script>
 
   <!-- Pyodide Runtime -->
   <script src="https://cdn.jsdelivr.net/pyodide/v0.27.4/full/pyodide.js"></script>

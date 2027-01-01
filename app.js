@@ -144,6 +144,13 @@ print('PorterStemmer().stem("studies") ->', stemmed_word)
     workspace: document.getElementById("workspace"),
     paneEditor: document.getElementById("pane-editor"),
     splitResizer: document.getElementById("split-resizer"),
+    editorTabsBar: document.getElementById("editor-tabs-bar"),
+    btnNewFile: document.getElementById("btn-new-file"),
+    docTitleInput: document.getElementById("doc-title-input"),
+    btnExportPng: document.getElementById("btn-export-png"),
+    btnExportPdf: document.getElementById("btn-export-pdf"),
+    btnExportShare: document.getElementById("btn-export-share"),
+    exportToast: document.getElementById("export-toast"),
     btnFontDec: document.getElementById("btn-font-dec"),
     btnFontInc: document.getElementById("btn-font-inc"),
     btnCopyCode: document.getElementById("btn-copy-code"),
@@ -185,10 +192,22 @@ print('PorterStemmer().stem("studies") ->', stemmed_word)
   };
 
   // App State
+  const WORKSPACE_STORAGE_KEY = "pyweb_studio_workspace_v1";
+  const DEFAULT_PROGRAM2_CODE = `# program2.py — Independent runnable Python file
+import statistics
+
+data = [12, 18, 24, 30, 36]
+print("Running program2.py!")
+print("Data:", data)
+print(f"Mean:  {statistics.mean(data):.2f}")
+print(f"Stdev: {statistics.stdev(data):.2f}")
+`;
+
   let pyodide = null;
   let pyCwd = "/home/pyodide";
   let isReady = false;
   let isRunning = false;
+  let isExporting = false;
   let editorFontSize = 14;
   let runCounter = 0;
   let consoleEntries = 0;
@@ -196,6 +215,18 @@ print('PorterStemmer().stem("studies") ->', stemmed_word)
   let plotsInCurrentRun = 0;
   let bundledFiles = new Set(["paris.jpeg"]);
   let filePreviewUrls = new Map(); // filename -> objectURL or dataURL
+
+  // Multi-file workspace state (persisted locally in localStorage only)
+  let workspaceFiles = []; // [{ id, name, content }]
+  let activeFileId = null;
+  let syncedTabNames = new Set(); // filenames previously written to Pyodide FS
+  let suppressEditorSync = false;
+  let saveWorkspaceTimer = null;
+  let toastTimer = null;
+
+  // Structured records for crisp white PNG/PDF export
+  let consoleRecords = [];
+  let plotRecords = [];
 
   // =========================================================================
   // CodeMirror 5 Editor Initialization
@@ -226,20 +257,394 @@ print('PorterStemmer().stem("studies") ->', stemmed_word)
     },
   });
 
-  editor.setValue(TEMPLATES.input_stats);
+  // =========================================================================
+  // Multi-File Workspace & Local Persistence (localStorage only)
+  // =========================================================================
+  function genFileId() {
+    return `f_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+  }
+
+  function sanitizePyFilename(raw, fallback = "script.py") {
+    let name = String(raw || "")
+      .trim()
+      .replace(/[\\/]+/g, "_")
+      .replace(/[^\w.\-]/g, "_");
+    if (!name || name === "." || name === "..") return "";
+    if (!name.toLowerCase().endsWith(".py")) name += ".py";
+    if (name.toLowerCase() === ".py") return "";
+    return name || fallback;
+  }
+
+  function getActiveFile() {
+    return workspaceFiles.find((f) => f.id === activeFileId) || workspaceFiles[0] || null;
+  }
+
+  function saveWorkspaceNow() {
+    try {
+      const payload = {
+        version: 1,
+        files: workspaceFiles.map((f) => ({ id: f.id, name: f.name, content: f.content })),
+        activeId: activeFileId,
+        title: el.docTitleInput.value || "",
+      };
+      localStorage.setItem(WORKSPACE_STORAGE_KEY, JSON.stringify(payload));
+    } catch {
+      // Ignore storage quota or private-mode restrictions
+    }
+  }
+
+  function scheduleSaveWorkspace() {
+    clearTimeout(saveWorkspaceTimer);
+    saveWorkspaceTimer = setTimeout(saveWorkspaceNow, 220);
+  }
+
+  function loadWorkspace() {
+    let restored = null;
+    try {
+      const raw = localStorage.getItem(WORKSPACE_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && Array.isArray(parsed.files) && parsed.files.length > 0) {
+          const validFiles = parsed.files
+            .filter((f) => f && typeof f.name === "string" && typeof f.content === "string")
+            .map((f) => ({
+              id: typeof f.id === "string" && f.id ? f.id : genFileId(),
+              name: sanitizePyFilename(f.name) || "script.py",
+              content: f.content,
+            }));
+          if (validFiles.length > 0) {
+            restored = {
+              files: validFiles,
+              activeId: parsed.activeId,
+              title: typeof parsed.title === "string" ? parsed.title : "",
+            };
+          }
+        }
+      }
+    } catch {
+      restored = null;
+    }
+
+    if (restored) {
+      workspaceFiles = restored.files;
+      activeFileId = workspaceFiles.some((f) => f.id === restored.activeId)
+        ? restored.activeId
+        : workspaceFiles[0].id;
+      el.docTitleInput.value = restored.title;
+    } else {
+      const mainFile = { id: genFileId(), name: "main.py", content: TEMPLATES.input_stats };
+      const prog2File = { id: genFileId(), name: "program2.py", content: DEFAULT_PROGRAM2_CODE };
+      workspaceFiles = [mainFile, prog2File];
+      activeFileId = mainFile.id;
+      el.docTitleInput.value = "";
+      saveWorkspaceNow();
+    }
+
+    const active = getActiveFile();
+    suppressEditorSync = true;
+    editor.setValue(active ? active.content : "");
+    suppressEditorSync = false;
+    renderEditorTabs();
+  }
+
+  function renderEditorTabs() {
+    el.editorTabsBar.innerHTML = "";
+    const canClose = workspaceFiles.length > 1;
+
+    for (const file of workspaceFiles) {
+      const isActive = file.id === activeFileId;
+      const tab = document.createElement("div");
+      tab.className = `editor-file-tab${isActive ? " is-active" : ""}`;
+      tab.setAttribute("role", "tab");
+      tab.setAttribute("aria-selected", String(isActive));
+
+      const selectBtn = document.createElement("button");
+      selectBtn.type = "button";
+      selectBtn.className = "editor-tab-select";
+      selectBtn.title = `Switch to ${file.name} (double-click to rename)`;
+
+      const dot = document.createElement("span");
+      dot.className = "editor-tab-dot";
+      dot.setAttribute("aria-hidden", "true");
+
+      const nameSpan = document.createElement("span");
+      nameSpan.textContent = file.name;
+
+      selectBtn.appendChild(dot);
+      selectBtn.appendChild(nameSpan);
+      selectBtn.addEventListener("click", () => switchToFile(file.id));
+      selectBtn.addEventListener("dblclick", (e) => {
+        e.stopPropagation();
+        renameFile(file.id);
+      });
+
+      tab.appendChild(selectBtn);
+
+      if (isActive) {
+        const renameBtn = document.createElement("button");
+        renameBtn.type = "button";
+        renameBtn.className = "editor-tab-action is-rename";
+        renameBtn.title = `Rename ${file.name}`;
+        renameBtn.setAttribute("aria-label", `Rename ${file.name}`);
+        renameBtn.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"></path><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path></svg>`;
+        renameBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          renameFile(file.id);
+        });
+        tab.appendChild(renameBtn);
+      }
+
+      if (canClose) {
+        const closeBtn = document.createElement("button");
+        closeBtn.type = "button";
+        closeBtn.className = "editor-tab-action is-close";
+        closeBtn.title = `Close ${file.name}`;
+        closeBtn.setAttribute("aria-label", `Close ${file.name}`);
+        closeBtn.textContent = "×";
+        closeBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          closeFile(file.id);
+        });
+        tab.appendChild(closeBtn);
+      }
+
+      el.editorTabsBar.appendChild(tab);
+      if (isActive) {
+        requestAnimationFrame(() => {
+          try {
+            tab.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "nearest" });
+          } catch {
+            // ignore
+          }
+        });
+      }
+    }
+  }
+
+  function switchToFile(fileId) {
+    if (fileId === activeFileId) return;
+    const current = getActiveFile();
+    if (current) {
+      current.content = editor.getValue();
+    }
+    const target = workspaceFiles.find((f) => f.id === fileId);
+    if (!target) return;
+
+    activeFileId = target.id;
+    suppressEditorSync = true;
+    editor.setValue(target.content);
+    editor.clearHistory();
+    editor.setCursor({ line: 0, ch: 0 });
+    suppressEditorSync = false;
+
+    renderEditorTabs();
+    saveWorkspaceNow();
+    editor.refresh();
+  }
+
+  function getNextAvailableFilename() {
+    let idx = workspaceFiles.length + 1;
+    const lowerNames = new Set(workspaceFiles.map((f) => f.name.toLowerCase()));
+    while (lowerNames.has(`program${idx}.py`)) {
+      idx += 1;
+    }
+    return `program${idx}.py`;
+  }
+
+  function createNewFile() {
+    const current = getActiveFile();
+    if (current) {
+      current.content = editor.getValue();
+    }
+    const suggested = getNextAvailableFilename();
+    const entered = window.prompt("New Python filename:", suggested);
+    if (entered === null) return;
+
+    const cleanName = sanitizePyFilename(entered);
+    if (!cleanName) {
+      showToast("Please enter a valid Python filename (e.g. helper.py).", "error");
+      return;
+    }
+    if (workspaceFiles.some((f) => f.name.toLowerCase() === cleanName.toLowerCase())) {
+      showToast(`A file named "${cleanName}" already exists.`, "error");
+      return;
+    }
+
+    const newFile = {
+      id: genFileId(),
+      name: cleanName,
+      content: `# ${cleanName}\nprint("Hello from ${cleanName}!")\n`,
+    };
+    workspaceFiles.push(newFile);
+    activeFileId = newFile.id;
+
+    suppressEditorSync = true;
+    editor.setValue(newFile.content);
+    editor.clearHistory();
+    editor.setCursor({ line: 1, ch: 0 });
+    suppressEditorSync = false;
+
+    renderEditorTabs();
+    saveWorkspaceNow();
+    if (isReady) {
+      syncTabsToPyodide();
+      refreshFilesList();
+    }
+    editor.focus();
+    showToast(`Created ${cleanName}`, "success");
+  }
+
+  function renameFile(fileId) {
+    const file = workspaceFiles.find((f) => f.id === fileId);
+    if (!file) return;
+    if (file.id === activeFileId) {
+      file.content = editor.getValue();
+    }
+
+    const entered = window.prompt("Rename Python file:", file.name);
+    if (entered === null) return;
+
+    const cleanName = sanitizePyFilename(entered);
+    if (!cleanName) {
+      showToast("Please enter a valid Python filename (e.g. utils.py).", "error");
+      return;
+    }
+    if (cleanName === file.name) return;
+
+    const duplicate = workspaceFiles.some(
+      (f) => f.id !== file.id && f.name.toLowerCase() === cleanName.toLowerCase()
+    );
+    if (duplicate) {
+      showToast(`A file named "${cleanName}" already exists.`, "error");
+      return;
+    }
+
+    const oldName = file.name;
+    file.name = cleanName;
+    renderEditorTabs();
+    saveWorkspaceNow();
+
+    if (isReady) {
+      syncTabsToPyodide();
+      refreshFilesList();
+    }
+    showToast(`Renamed ${oldName} → ${cleanName}`, "success");
+  }
+
+  function closeFile(fileId) {
+    if (workspaceFiles.length <= 1) {
+      showToast("Cannot close the last remaining file.", "error");
+      return;
+    }
+    const idx = workspaceFiles.findIndex((f) => f.id === fileId);
+    if (idx < 0) return;
+
+    const target = workspaceFiles[idx];
+    const shouldConfirm = target.content.trim().length > 0;
+    if (shouldConfirm && !window.confirm(`Close "${target.name}" and remove it from this browser?`)) {
+      return;
+    }
+
+    workspaceFiles.splice(idx, 1);
+
+    if (activeFileId === fileId) {
+      const next = workspaceFiles[Math.min(idx, workspaceFiles.length - 1)];
+      activeFileId = next.id;
+      suppressEditorSync = true;
+      editor.setValue(next.content);
+      editor.clearHistory();
+      editor.setCursor({ line: 0, ch: 0 });
+      suppressEditorSync = false;
+    }
+
+    renderEditorTabs();
+    saveWorkspaceNow();
+    if (isReady) {
+      syncTabsToPyodide();
+      refreshFilesList();
+    }
+  }
+
+  function syncTabsToPyodide() {
+    if (!pyodide) return;
+    const current = getActiveFile();
+    if (current) {
+      current.content = editor.getValue();
+    }
+
+    const currentNames = new Set(workspaceFiles.map((f) => f.name));
+    // Remove stale .py files from previous tab names that were renamed/closed
+    for (const prevName of Array.from(syncedTabNames)) {
+      if (!currentNames.has(prevName)) {
+        const stalePath = pyCwd.endsWith("/") ? `${pyCwd}${prevName}` : `${pyCwd}/${prevName}`;
+        try {
+          pyodide.FS.unlink(stalePath);
+        } catch {
+          // ignore if already removed
+        }
+        syncedTabNames.delete(prevName);
+      }
+    }
+
+    // Write every open .py tab into Pyodide's virtual working directory
+    for (const file of workspaceFiles) {
+      const targetPath = pyCwd.endsWith("/") ? `${pyCwd}${file.name}` : `${pyCwd}/${file.name}`;
+      pyodide.FS.writeFile(targetPath, file.content, { encoding: "utf8" });
+      syncedTabNames.add(file.name);
+    }
+  }
+
+  function showToast(message, type = "") {
+    if (!el.exportToast) return;
+    clearTimeout(toastTimer);
+    el.exportToast.textContent = message;
+    el.exportToast.classList.remove("is-success", "is-error", "is-visible");
+    if (type) el.exportToast.classList.add(`is-${type}`);
+    // Force reflow so rapid consecutive toasts animate cleanly
+    void el.exportToast.offsetWidth;
+    el.exportToast.classList.add("is-visible");
+    toastTimer = setTimeout(() => {
+      el.exportToast.classList.remove("is-visible");
+    }, 3400);
+  }
+
+  el.btnNewFile.addEventListener("click", createNewFile);
+  el.docTitleInput.addEventListener("input", scheduleSaveWorkspace);
+
+  editor.on("change", () => {
+    if (suppressEditorSync) return;
+    const active = getActiveFile();
+    if (active) {
+      active.content = editor.getValue();
+      scheduleSaveWorkspace();
+    }
+  });
+
+  loadWorkspace();
 
   editor.on("cursorActivity", () => {
     const pos = editor.getCursor();
     el.cursorPos.textContent = `Ln ${pos.line + 1}, Col ${pos.ch + 1}`;
   });
 
-  // Template Selector
+  // Template Selector (loads selected starter into the active tab)
   el.templateSelect.addEventListener("change", () => {
     const key = el.templateSelect.value;
     if (TEMPLATES[key]) {
+      const active = getActiveFile();
       editor.setValue(TEMPLATES[key]);
+      if (active) {
+        active.content = TEMPLATES[key];
+      }
+      saveWorkspaceNow();
+      if (isReady) {
+        syncTabsToPyodide();
+      }
       editor.setCursor({ line: 0, ch: 0 });
       editor.focus();
+      if (active) {
+        showToast(`Loaded template into ${active.name}`);
+      }
     }
   });
 
@@ -342,11 +747,13 @@ print('PorterStemmer().stem("studies") ->', stemmed_word)
 
   function appendConsole(text, type = "stdout") {
     if (text === undefined || text === null) return;
+    const str = String(text);
     const div = document.createElement("div");
     div.className = `console-line console-${type}`;
-    div.textContent = String(text);
+    div.textContent = str;
     el.consoleOutput.appendChild(div);
     el.consoleOutput.scrollTop = el.consoleOutput.scrollHeight;
+    consoleRecords.push({ type, text: str });
     if (type !== "run-banner") {
       consoleEntries += 1;
       updateConsoleCount();
@@ -361,6 +768,7 @@ print('PorterStemmer().stem("studies") ->', stemmed_word)
     el.consoleEmpty.hidden = true;
     el.consoleOutput.appendChild(div);
     el.consoleOutput.scrollTop = el.consoleOutput.scrollHeight;
+    consoleRecords.push({ type: "run-banner", text: label, time: now });
   }
 
   function appendInputEcho(promptText, userValue) {
@@ -375,6 +783,7 @@ print('PorterStemmer().stem("studies") ->', stemmed_word)
     div.appendChild(valueSpan);
     el.consoleOutput.appendChild(div);
     el.consoleOutput.scrollTop = el.consoleOutput.scrollHeight;
+    consoleRecords.push({ type: "input-echo", promptText: String(promptText || ""), userValue: String(userValue ?? "") });
     consoleEntries += 1;
     updateConsoleCount();
   }
@@ -388,6 +797,7 @@ print('PorterStemmer().stem("studies") ->', stemmed_word)
 
     const safeLabel = label || `Figure ${plotCounter}`;
     const filename = `figure-${plotCounter}.png`;
+    plotRecords.push({ dataUrl, label: safeLabel, width, height });
 
     const card = document.createElement("article");
     card.className = "plot-card";
@@ -440,12 +850,14 @@ print('PorterStemmer().stem("studies") ->', stemmed_word)
     el.consoleOutput.innerHTML = "";
     el.consoleOutput.appendChild(el.consoleEmpty);
     consoleEntries = 0;
+    consoleRecords = [];
     updateConsoleCount();
 
     el.plotsContainer.innerHTML = "";
     el.plotsContainer.appendChild(el.plotsEmpty);
     el.plotsEmpty.hidden = false;
     plotCounter = 0;
+    plotRecords = [];
     el.plotsCount.hidden = true;
     el.plotsCount.textContent = "0";
     el.execTime.textContent = isReady ? "Ready" : "Loading";
@@ -663,6 +1075,11 @@ print('PorterStemmer().stem("studies") ->', stemmed_word)
         tag.className = "file-tag";
         tag.textContent = "Bundled";
         metaEl.appendChild(tag);
+      } else if (syncedTabNames.has(file.name)) {
+        const tag = document.createElement("span");
+        tag.className = "file-tag";
+        tag.textContent = "Tab";
+        metaEl.appendChild(tag);
       }
 
       info.appendChild(nameEl);
@@ -688,7 +1105,7 @@ print('PorterStemmer().stem("studies") ->', stemmed_word)
       });
       actions.appendChild(copyBtn);
 
-      if (!bundledFiles.has(file.name)) {
+      if (!bundledFiles.has(file.name) && !syncedTabNames.has(file.name)) {
         const delBtn = document.createElement("button");
         delBtn.type = "button";
         delBtn.className = "icon-btn";
@@ -991,6 +1408,7 @@ nltk.downloader.download = _patched_nltk_download
       setStartupProgress(92, "Loading paris.jpeg & applying compatibility patches…");
       await mountBundledImages();
       await pyodide.runPythonAsync(PYTHON_COMPAT_BOOTSTRAP);
+      syncTabsToPyodide();
       refreshFilesList();
       setStepState("assets", "done");
 
@@ -1044,8 +1462,16 @@ nltk.downloader.download = _patched_nltk_download
   // =========================================================================
   async function runPythonCode() {
     if (!isReady || isRunning) return;
+    const activeFile = getActiveFile();
+    if (!activeFile) return;
     const code = editor.getValue();
-    if (!code.trim()) return;
+    activeFile.content = code;
+    saveWorkspaceNow();
+
+    if (!code.trim()) {
+      showToast(`${activeFile.name} is empty.`, "error");
+      return;
+    }
 
     isRunning = true;
     runCounter += 1;
@@ -1054,21 +1480,45 @@ nltk.downloader.download = _patched_nltk_download
     el.btnRun.disabled = true;
     el.btnRun.classList.add("is-running");
     el.btnRunLabel.textContent = "Running…";
-    setRuntimeStatus("running", "Running script…");
+    setRuntimeStatus("running", `Running ${activeFile.name}…`);
 
-    appendRunBanner(`Run #${runCounter}`);
+    appendRunBanner(`Run #${runCounter} · ${activeFile.name}`);
 
     const startTime = performance.now();
     let hadError = false;
 
     try {
-      // Clear any leftover figures from previous interrupted runs
-      await pyodide.runPythonAsync("import matplotlib.pyplot as _plt; _plt.close('all')");
+      // Sync all open .py tabs so files can import each other with up-to-date code
+      syncTabsToPyodide();
 
-      // Execute user script in a fresh global scope? Keep __main__ namespace so variables feel natural
-      await pyodide.runPythonAsync(code);
+      // Clear leftover figures and refresh import caches for sibling workspace modules
+      const siblingModules = workspaceFiles
+        .map((f) => f.name.replace(/\.py$/i, ""))
+        .filter((mod) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(mod));
+      const pyFilename = JSON.stringify(activeFile.name);
+      const pyModules = JSON.stringify(siblingModules);
+      const pyCodeLiteral = JSON.stringify(code);
 
-      // Flush any figures that were created without an explicit plt.show()
+      await pyodide.runPythonAsync(`
+import importlib, os, sys
+import matplotlib.pyplot as _plt
+_plt.close('all')
+
+_cwd = os.getcwd()
+if _cwd not in sys.path:
+    sys.path.insert(0, _cwd)
+
+importlib.invalidate_caches()
+for _mod_name in ${pyModules}:
+    if _mod_name in sys.modules:
+        del sys.modules[_mod_name]
+
+sys.argv = [${pyFilename}]
+_exec_globals = {"__name__": "__main__", "__file__": os.path.join(_cwd, ${pyFilename})}
+exec(compile(${pyCodeLiteral}, ${pyFilename}, "exec"), _exec_globals)
+`);
+
+      // Flush any figures created without an explicit plt.show()
       await pyodide.runPythonAsync("_flush_matplotlib_figures()");
     } catch (err) {
       hadError = true;
@@ -1094,6 +1544,446 @@ nltk.downloader.download = _patched_nltk_download
   }
 
   el.btnRun.addEventListener("click", runPythonCode);
+
+  // =========================================================================
+  // 100% Client-Side PNG / PDF Export & iPadOS Share (Zero Server Upload)
+  // =========================================================================
+  function getExportMeta() {
+    const active = getActiveFile();
+    const activeName = active ? active.name : "main.py";
+    const rawTitle = (el.docTitleInput.value || "").trim();
+    const displayTitle = rawTitle || activeName;
+    const baseName = displayTitle
+      .replace(/\.py$/i, "")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 64) || "python-output";
+    return {
+      activeName,
+      displayTitle,
+      code: editor.getValue(),
+      baseName,
+      timestamp: new Date().toLocaleString([], {
+        year: "numeric",
+        month: "short",
+        day: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+      }),
+    };
+  }
+
+  function buildPrintReadyExportElement(meta) {
+    const root = document.createElement("div");
+    root.setAttribute("aria-hidden", "true");
+    Object.assign(root.style, {
+      position: "fixed",
+      left: "-14000px",
+      top: "0",
+      width: "860px",
+      background: "#ffffff",
+      color: "#111111",
+      fontFamily: '"Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
+      padding: "36px 40px 40px",
+      boxSizing: "border-box",
+      lineHeight: "1.5",
+      zIndex: "-1",
+    });
+
+    // Header
+    const header = document.createElement("div");
+    Object.assign(header.style, {
+      borderBottom: "2px solid #1f2937",
+      paddingBottom: "14px",
+      marginBottom: "22px",
+    });
+
+    const titleEl = document.createElement("h1");
+    titleEl.textContent = meta.displayTitle;
+    Object.assign(titleEl.style, {
+      margin: "0 0 6px 0",
+      fontSize: "22px",
+      fontWeight: "700",
+      color: "#000000",
+      wordBreak: "break-word",
+    });
+
+    const subEl = document.createElement("div");
+    subEl.textContent = `File: ${meta.activeName}  ·  Generated locally on ${meta.timestamp}`;
+    Object.assign(subEl.style, {
+      fontSize: "12.5px",
+      color: "#374151",
+      fontWeight: "500",
+    });
+
+    header.appendChild(titleEl);
+    header.appendChild(subEl);
+    root.appendChild(header);
+
+    // Section 1: Input (Code)
+    const codeHeading = document.createElement("h2");
+    codeHeading.textContent = `INPUT — ${meta.activeName}`;
+    Object.assign(codeHeading.style, {
+      margin: "0 0 8px 0",
+      fontSize: "12px",
+      fontWeight: "700",
+      letterSpacing: "0.06em",
+      color: "#111827",
+      textTransform: "uppercase",
+    });
+    root.appendChild(codeHeading);
+
+    const codePre = document.createElement("pre");
+    codePre.textContent = meta.code || "# (empty file)";
+    Object.assign(codePre.style, {
+      margin: "0 0 24px 0",
+      padding: "14px 16px",
+      background: "#f8fafc",
+      border: "1.5px solid #cbd5e1",
+      borderRadius: "6px",
+      color: "#111111",
+      fontFamily: '"JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace',
+      fontSize: "12.5px",
+      lineHeight: "1.55",
+      whiteSpace: "pre-wrap",
+      wordBreak: "break-word",
+      overflowWrap: "anywhere",
+    });
+    root.appendChild(codePre);
+
+    // Section 2: Output (Console + Plots)
+    const outHeading = document.createElement("h2");
+    outHeading.textContent = "OUTPUT";
+    Object.assign(outHeading.style, {
+      margin: "0 0 8px 0",
+      fontSize: "12px",
+      fontWeight: "700",
+      letterSpacing: "0.06em",
+      color: "#111827",
+      textTransform: "uppercase",
+    });
+    root.appendChild(outHeading);
+
+    const consoleBox = document.createElement("div");
+    Object.assign(consoleBox.style, {
+      padding: "14px 16px",
+      background: "#ffffff",
+      border: "1.5px solid #cbd5e1",
+      borderRadius: "6px",
+      fontFamily: '"JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace',
+      fontSize: "12.5px",
+      lineHeight: "1.55",
+      color: "#111111",
+      marginBottom: plotRecords.length > 0 ? "18px" : "0",
+    });
+
+    if (consoleRecords.length === 0) {
+      const emptyNote = document.createElement("div");
+      emptyNote.textContent = "(No console text output)";
+      emptyNote.style.color = "#4b5563";
+      emptyNote.style.fontStyle = "italic";
+      consoleBox.appendChild(emptyNote);
+    } else {
+      for (const rec of consoleRecords) {
+        const line = document.createElement("div");
+        Object.assign(line.style, {
+          whiteSpace: "pre-wrap",
+          wordBreak: "break-word",
+          overflowWrap: "anywhere",
+          padding: "1px 0",
+        });
+
+        if (rec.type === "run-banner") {
+          Object.assign(line.style, {
+            fontFamily: '"Inter", -apple-system, BlinkMacSystemFont, sans-serif',
+            fontSize: "11px",
+            fontWeight: "700",
+            color: "#1f2937",
+            background: "#f1f5f9",
+            border: "1px solid #e2e8f0",
+            borderRadius: "4px",
+            padding: "3px 8px",
+            margin: consoleBox.childNodes.length > 0 ? "10px 0 6px 0" : "0 0 6px 0",
+          });
+          line.textContent = rec.time ? `${rec.text}  (${rec.time})` : rec.text;
+        } else if (rec.type === "input-echo") {
+          const pSpan = document.createElement("span");
+          pSpan.textContent = rec.promptText;
+          const vSpan = document.createElement("span");
+          vSpan.textContent = rec.userValue;
+          Object.assign(vSpan.style, {
+            fontWeight: "700",
+            background: "#dcfce7",
+            color: "#14532d",
+            padding: "0 4px",
+            borderRadius: "3px",
+          });
+          line.appendChild(pSpan);
+          line.appendChild(vSpan);
+        } else if (rec.type === "stderr") {
+          Object.assign(line.style, {
+            color: "#991b1b",
+            background: "#fef2f2",
+            borderLeft: "3px solid #dc2626",
+            padding: "6px 10px",
+            margin: "4px 0",
+          });
+          line.textContent = rec.text;
+        } else if (rec.type === "system") {
+          line.style.color = "#4b5563";
+          line.style.fontSize = "11.5px";
+          line.textContent = rec.text;
+        } else {
+          line.style.color = "#000000";
+          line.textContent = rec.text;
+        }
+
+        consoleBox.appendChild(line);
+      }
+    }
+
+    root.appendChild(consoleBox);
+
+    // Plots & Images (base64 data URLs)
+    for (let i = 0; i < plotRecords.length; i += 1) {
+      const plot = plotRecords[i];
+      const figCard = document.createElement("div");
+      Object.assign(figCard.style, {
+        border: "1.5px solid #cbd5e1",
+        borderRadius: "6px",
+        padding: "12px",
+        background: "#ffffff",
+        marginBottom: i < plotRecords.length - 1 ? "14px" : "0",
+        pageBreakInside: "avoid",
+      });
+
+      const caption = document.createElement("div");
+      caption.textContent = plot.width && plot.height
+        ? `${plot.label} (${plot.width}×${plot.height})`
+        : plot.label;
+      Object.assign(caption.style, {
+        fontSize: "12px",
+        fontWeight: "600",
+        color: "#1f2937",
+        marginBottom: "8px",
+      });
+
+      const img = document.createElement("img");
+      img.src = plot.dataUrl;
+      img.alt = plot.label;
+      Object.assign(img.style, {
+        display: "block",
+        maxWidth: "100%",
+        height: "auto",
+        margin: "0 auto",
+      });
+
+      figCard.appendChild(caption);
+      figCard.appendChild(img);
+      root.appendChild(figCard);
+    }
+
+    return root;
+  }
+
+  async function renderSnapshotCanvas(meta) {
+    if (typeof window.html2canvas !== "function") {
+      throw new Error("html2canvas failed to load from CDN.");
+    }
+    const exportNode = buildPrintReadyExportElement(meta);
+    document.body.appendChild(exportNode);
+
+    try {
+      // Wait for webfonts and all base64 plot images to decode cleanly
+      if (document.fonts && document.fonts.ready) {
+        try {
+          await document.fonts.ready;
+        } catch {
+          // ignore
+        }
+      }
+      const imgs = Array.from(exportNode.querySelectorAll("img"));
+      await Promise.all(
+        imgs.map((img) => {
+          if (img.complete && img.naturalWidth > 0) return Promise.resolve();
+          return new Promise((resolve) => {
+            img.onload = resolve;
+            img.onerror = resolve;
+          });
+        })
+      );
+
+      return await window.html2canvas(exportNode, {
+        scale: 2,
+        backgroundColor: "#ffffff",
+        useCORS: true,
+        logging: false,
+        windowWidth: 860,
+      });
+    } finally {
+      exportNode.remove();
+    }
+  }
+
+  function canvasToPngBlob(canvas) {
+    return new Promise((resolve, reject) => {
+      canvas.toBlob((blob) => {
+        if (blob) {
+          resolve(blob);
+        } else {
+          reject(new Error("Failed to encode PNG Blob."));
+        }
+      }, "image/png");
+    });
+  }
+
+  function canvasToA4PdfBlob(canvas) {
+    const jspdfLib = window.jspdf;
+    if (!jspdfLib || typeof jspdfLib.jsPDF !== "function") {
+      throw new Error("jsPDF failed to load from CDN.");
+    }
+
+    const pdf = new jspdfLib.jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
+    const pageWidth = pdf.internal.pageSize.getWidth();   // 210 mm
+    const pageHeight = pdf.internal.pageSize.getHeight(); // 297 mm
+    const margin = 10;
+    const printableWidth = pageWidth - margin * 2;        // 190 mm
+    const printableHeight = pageHeight - margin * 2;      // 277 mm
+
+    const pxPerMm = canvas.width / printableWidth;
+    const pageHeightPx = Math.floor(printableHeight * pxPerMm);
+
+    if (canvas.height <= pageHeightPx) {
+      const renderedHeightMm = canvas.height / pxPerMm;
+      pdf.addImage(canvas.toDataURL("image/png"), "PNG", margin, margin, printableWidth, renderedHeightMm, undefined, "FAST");
+    } else {
+      let yOffsetPx = 0;
+      let pageIndex = 0;
+      while (yOffsetPx < canvas.height) {
+        const sliceHeightPx = Math.min(pageHeightPx, canvas.height - yOffsetPx);
+        const sliceCanvas = document.createElement("canvas");
+        sliceCanvas.width = canvas.width;
+        sliceCanvas.height = sliceHeightPx;
+        const ctx = sliceCanvas.getContext("2d");
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(0, 0, sliceCanvas.width, sliceCanvas.height);
+        ctx.drawImage(canvas, 0, yOffsetPx, canvas.width, sliceHeightPx, 0, 0, canvas.width, sliceHeightPx);
+
+        if (pageIndex > 0) pdf.addPage();
+        const sliceHeightMm = sliceHeightPx / pxPerMm;
+        pdf.addImage(sliceCanvas.toDataURL("image/png"), "PNG", margin, margin, printableWidth, sliceHeightMm, undefined, "FAST");
+
+        yOffsetPx += sliceHeightPx;
+        pageIndex += 1;
+      }
+    }
+
+    return pdf.output("blob");
+  }
+
+  function downloadBlobLocally(blob, filename) {
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    link.rel = "noopener";
+    link.style.display = "none";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+
+    // Wait 12 seconds so iPadOS Safari finishes saving to Files -> Downloads
+    setTimeout(() => {
+      URL.revokeObjectURL(url);
+    }, 12000);
+  }
+
+  function setExportBusy(busy, activeBtn = null) {
+    isExporting = busy;
+    for (const btn of [el.btnExportPng, el.btnExportPdf, el.btnExportShare]) {
+      btn.disabled = busy;
+      btn.classList.toggle("is-busy", busy && btn === activeBtn);
+    }
+  }
+
+  async function handleExportPng() {
+    if (isExporting) return;
+    const meta = getExportMeta();
+    const filename = `${meta.baseName}.png`;
+    setExportBusy(true, el.btnExportPng);
+    showToast("Generating high-resolution PNG locally…");
+
+    try {
+      const canvas = await renderSnapshotCanvas(meta);
+      const blob = await canvasToPngBlob(canvas);
+      downloadBlobLocally(blob, filename);
+      showToast(`Downloaded ${filename}`, "success");
+    } catch (err) {
+      console.error("PNG export failed:", err);
+      showToast(`PNG export failed: ${err?.message || err}`, "error");
+    } finally {
+      setExportBusy(false);
+    }
+  }
+
+  async function handleExportPdf() {
+    if (isExporting) return;
+    const meta = getExportMeta();
+    const filename = `${meta.baseName}.pdf`;
+    setExportBusy(true, el.btnExportPdf);
+    showToast("Generating A4 PDF locally…");
+
+    try {
+      const canvas = await renderSnapshotCanvas(meta);
+      const blob = canvasToA4PdfBlob(canvas);
+      downloadBlobLocally(blob, filename);
+      showToast(`Downloaded ${filename}`, "success");
+    } catch (err) {
+      console.error("PDF export failed:", err);
+      showToast(`PDF export failed: ${err?.message || err}`, "error");
+    } finally {
+      setExportBusy(false);
+    }
+  }
+
+  async function handleExportShare() {
+    if (isExporting) return;
+    const meta = getExportMeta();
+    const filename = `${meta.baseName}.png`;
+    setExportBusy(true, el.btnExportShare);
+    showToast("Preparing PNG to share or save…");
+
+    try {
+      const canvas = await renderSnapshotCanvas(meta);
+      const blob = await canvasToPngBlob(canvas);
+      const file = new File([blob], filename, { type: "image/png" });
+
+      if (navigator.share && navigator.canShare && navigator.canShare({ files: [file] })) {
+        await navigator.share({
+          title: meta.displayTitle,
+          files: [file],
+        });
+        showToast("Opened Share sheet", "success");
+      } else {
+        downloadBlobLocally(blob, filename);
+        showToast(`Share unavailable here — saved ${filename} locally`, "success");
+      }
+    } catch (err) {
+      if (err && err.name === "AbortError") {
+        // User dismissed the iPadOS Share sheet — stay quiet
+        return;
+      }
+      console.error("Share export failed:", err);
+      showToast(`Share failed: ${err?.message || err}`, "error");
+    } finally {
+      setExportBusy(false);
+    }
+  }
+
+  el.btnExportPng.addEventListener("click", handleExportPng);
+  el.btnExportPdf.addEventListener("click", handleExportPdf);
+  el.btnExportShare.addEventListener("click", handleExportShare);
 
   // =========================================================================
   // Install Extra Packages via micropip
