@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PyWeb Studio — Python 3 Browser IDE</title>
+  <meta name="description" content="Run Python 3 directly in your browser with Pyodide, NumPy, Matplotlib, OpenCV, and pre-bundled NLTK tokenizers. Zero backend required." />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23131820'/%3E%3Cpath d='M12 10L6 16l6 6M20 10l6 6-6 6M18 8l-4 16' fill='none' stroke='%23388bfd' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
+
+  <!-- Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+
+  <!-- CodeMirror 5 CSS -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/codemirror@5.65.18/lib/codemirror.min.css" />
+
+  <!-- App Styles (strictly relative path) -->
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <!-- Startup Loading Overlay -->
+  <div id="startup-overlay" class="startup-overlay" role="status" aria-live="polite" aria-label="Initializing Python 3 environment">
+    <div class="startup-card">
+      <div class="startup-brand">
+        <div class="brand-icon brand-icon-lg" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="8 6 2 12 8 18"></polyline>
+            <polyline points="16 6 22 12 16 18"></polyline>
+            <line x1="14" y1="4" x2="10" y2="20"></line>
+          </svg>
+        </div>
+        <div>
+          <h2 class="startup-title">PyWeb Studio</h2>
+          <p class="startup-subtitle">Preparing browser-native Python 3 runtime</p>
+        </div>
+      </div>
+
+      <div class="startup-progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="5" id="startup-progressbar">
+        <div id="startup-progress-fill" class="startup-progress-fill" style="width: 5%"></div>
+      </div>
+
+      <div class="startup-status-row">
+        <span id="startup-status-text" class="startup-status-text">Downloading Pyodide runtime…</span>
+        <span id="startup-percent" class="startup-percent">5%</span>
+      </div>
+
+      <ul class="startup-steps" id="startup-steps">
+        <li data-step="pyodide" class="is-active"><span class="step-dot"></span>Pyodide Core &amp; Stdlib</li>
+        <li data-step="numpy-mpl"><span class="step-dot"></span>NumPy &amp; Matplotlib</li>
+        <li data-step="opencv"><span class="step-dot"></span>OpenCV (cv2)</li>
+        <li data-step="nltk"><span class="step-dot"></span>NLTK &amp; Tokenizers</li>
+        <li data-step="assets"><span class="step-dot"></span>Sample Files &amp; Patches</li>
+      </ul>
+
+      <div id="startup-error-box" class="startup-error-box" hidden>
+        <p id="startup-error-msg"></p>
+        <button id="btn-retry-init" type="button" class="btn btn-secondary btn-sm">Retry Initialization</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- App Shell -->
+  <div class="app-shell">
+    <!-- Top Toolbar -->
+    <header class="toolbar" role="banner">
+      <div class="toolbar-left">
+        <div class="brand">
+          <div class="brand-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="8 6 2 12 8 18"></polyline>
+              <polyline points="16 6 22 12 16 18"></polyline>
+              <line x1="14" y1="4" x2="10" y2="20"></line>
+            </svg>
+          </div>
+          <div class="brand-text">
+            <h1 class="brand-name">PyWeb Studio</h1>
+            <span class="brand-tag">Python 3 · Pyodide</span>
+          </div>
+        </div>
+
+        <div class="toolbar-divider" aria-hidden="true"></div>
+
+        <label class="template-control" for="template-select">
+          <span class="sr-only">Starter Templates</span>
+          <svg class="select-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+            <polyline points="14 2 14 8 20 8"></polyline>
+            <line x1="16" y1="13" x2="8" y2="13"></line>
+            <line x1="16" y1="17" x2="8" y2="17"></line>
+          </svg>
+          <select id="template-select" class="template-select" aria-label="Choose a starter template">
+            <option value="input_stats">1. input() &amp; statistics.mean()</option>
+            <option value="statistics">2. statistics module</option>
+            <option value="matplotlib">3. Matplotlib chart</option>
+            <option value="opencv">4. OpenCV paris.jpeg</option>
+            <option value="nltk">5. NLTK tokenize &amp; PorterStemmer</option>
+          </select>
+        </label>
+      </div>
+
+      <div class="toolbar-right">
+        <div class="lib-badges" aria-label="Library status indicators">
+          <span id="badge-matplotlib" class="lib-badge is-loading" title="Matplotlib status">
+            <span class="badge-dot"></span>Matplotlib
+          </span>
+          <span id="badge-opencv" class="lib-badge is-loading" title="OpenCV (cv2) status">
+            <span class="badge-dot"></span>OpenCV
+          </span>
+          <span id="badge-nltk" class="lib-badge is-loading" title="NLTK status">
+            <span class="badge-dot"></span>NLTK
+          </span>
+        </div>
+
+        <div class="toolbar-actions">
+          <button id="btn-clear-output" type="button" class="btn btn-secondary" title="Clear Console &amp; Plots">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="3 6 5 6 21 6"></polyline>
+              <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path>
+              <path d="M10 11v6"></path>
+              <path d="M14 11v6"></path>
+            </svg>
+            <span>Clear Output</span>
+          </button>
+
+          <button id="btn-run" type="button" class="btn btn-run" disabled title="Run script (Ctrl+Enter / Cmd+Enter)">
+            <svg class="icon-play" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <polygon points="6 4 20 12 6 20 6 4"></polygon>
+            </svg>
+            <span class="run-spinner" aria-hidden="true"></span>
+            <span id="btn-run-label">Loading…</span>
+            <kbd class="shortcut-kbd" aria-hidden="true">Ctrl+↵</kbd>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Main Split Workspace -->
+    <main class="workspace" id="workspace">
+      <!-- Editor Pane -->
+      <section class="pane pane-editor" id="pane-editor" aria-label="Python code editor">
+        <div class="pane-header">
+          <div class="file-tab">
+            <span class="file-tab-dot" aria-hidden="true"></span>
+            <span class="file-tab-name">main.py</span>
+          </div>
+          <div class="pane-header-tools">
+            <div class="font-controls" role="group" aria-label="Editor font size">
+              <button id="btn-font-dec" type="button" class="icon-btn" title="Decrease font size" aria-label="Decrease font size">A−</button>
+              <button id="btn-font-inc" type="button" class="icon-btn" title="Increase font size" aria-label="Increase font size">A+</button>
+            </div>
+            <button id="btn-copy-code" type="button" class="icon-btn" title="Copy code to clipboard" aria-label="Copy code">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+                <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+              </svg>
+              <span id="copy-code-text">Copy</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="editor-container" id="editor-container">
+          <textarea id="code-editor" spellcheck="false" aria-label="Python 3 source code"></textarea>
+        </div>
+
+        <footer class="pane-footer">
+          <div class="footer-group">
+            <span id="runtime-status" class="runtime-status">
+              <span class="status-dot is-loading"></span>Initializing runtime…
+            </span>
+          </div>
+          <div class="footer-group footer-meta">
+            <span id="cursor-pos">Ln 1, Col 1</span>
+            <span class="meta-sep">·</span>
+            <span id="exec-time">Ready</span>
+          </div>
+        </footer>
+      </section>
+
+      <!-- Resizable Divider -->
+      <div class="split-resizer" id="split-resizer" role="separator" aria-orientation="vertical" aria-label="Resize editor and output panels" tabindex="0"></div>
+
+      <!-- Output Pane -->
+      <section class="pane pane-output" id="pane-output" aria-label="Output panel">
+        <div class="pane-header pane-header-tabs">
+          <div class="tab-bar" role="tablist" aria-label="Output sections">
+            <button id="tab-btn-console" class="tab-btn is-active" type="button" role="tab" aria-selected="true" aria-controls="panel-console" data-tab="console">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <polyline points="4 17 10 11 4 5"></polyline>
+                <line x1="12" y1="19" x2="20" y2="19"></line>
+              </svg>
+              <span>Console</span>
+              <span id="console-count" class="tab-count" hidden>0</span>
+            </button>
+
+            <button id="tab-btn-plots" class="tab-btn" type="button" role="tab" aria-selected="false" aria-controls="panel-plots" data-tab="plots">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
+                <circle cx="8.5" cy="8.5" r="1.5"></circle>
+                <polyline points="21 15 16 10 5 21"></polyline>
+              </svg>
+              <span>Plots &amp; Images</span>
+              <span id="plots-count" class="tab-count" hidden>0</span>
+            </button>
+
+            <button id="tab-btn-files" class="tab-btn" type="button" role="tab" aria-selected="false" aria-controls="panel-files" data-tab="files">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
+              </svg>
+              <span>Files</span>
+              <span id="files-count" class="tab-count">0</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="output-body">
+          <!-- Console Tab -->
+          <div id="panel-console" class="tab-panel is-active" role="tabpanel" aria-labelledby="tab-btn-console">
+            <div id="console-output" class="console-output" aria-live="polite">
+              <div class="console-empty" id="console-empty">
+                <p>Click <strong>Run</strong> or press <kbd>Ctrl+Enter</kbd> to execute Python 3.</p>
+                <p class="muted">stdout, interactive <code>input()</code> echoes, and formatted tracebacks appear here.</p>
+              </div>
+            </div>
+          </div>
+
+          <!-- Plots & Images Tab -->
+          <div id="panel-plots" class="tab-panel" role="tabpanel" aria-labelledby="tab-btn-plots" hidden>
+            <div id="plots-container" class="plots-container">
+              <div class="empty-state" id="plots-empty">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+                  <line x1="18" y1="20" x2="18" y2="10"></line>
+                  <line x1="12" y1="20" x2="12" y2="4"></line>
+                  <line x1="6" y1="20" x2="6" y2="14"></line>
+                </svg>
+                <h3>No figures rendered yet</h3>
+                <p>Call <code>plt.show()</code> with Matplotlib or display OpenCV images via <code>plt.imshow()</code> to render them inline with PNG download.</p>
+              </div>
+            </div>
+          </div>
+
+          <!-- Files Tab -->
+          <div id="panel-files" class="tab-panel" role="tabpanel" aria-labelledby="tab-btn-files" hidden>
+            <div class="files-toolbar">
+              <div>
+                <h3 class="files-title">Virtual Working Directory</h3>
+                <p class="files-hint" id="files-cwd">Path: <code>/home/pyodide</code></p>
+              </div>
+              <div>
+                <input id="image-upload-input" type="file" accept="image/*" multiple hidden />
+                <button id="btn-upload-image" type="button" class="btn btn-secondary btn-sm">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                    <polyline points="17 8 12 3 7 8"></polyline>
+                    <line x1="12" y1="3" x2="12" y2="15"></line>
+                  </svg>
+                  <span>Upload Image</span>
+                </button>
+              </div>
+            </div>
+
+            <div id="files-dropzone" class="files-dropzone">
+              <span>Drop image files here to add them to Pyodide’s virtual directory</span>
+            </div>
+
+            <div id="files-list" class="files-list"></div>
+          </div>
+        </div>
+
+        <!-- Install Extra Package Bar -->
+        <footer class="pkg-bar" aria-label="Install extra Python packages">
+          <form id="pkg-install-form" class="pkg-form" autocomplete="off">
+            <label class="sr-only" for="pkg-input">Package name to install with micropip</label>
+            <span class="pkg-prefix" aria-hidden="true">micropip</span>
+            <input id="pkg-input" class="pkg-input" type="text" placeholder="Install package (e.g. scipy, sympy, pandas)…" />
+            <button id="btn-install-pkg" type="button" class="btn btn-secondary btn-sm">
+              <span class="pkg-spinner" aria-hidden="true"></span>
+              <span>Install</span>
+            </button>
+          </form>
+          <p id="pkg-status" class="pkg-status" aria-live="polite" hidden></p>
+        </footer>
+      </section>
+    </main>
+  </div>
+
+  <!-- Lightbox Modal for Plot/Image Preview -->
+  <div id="lightbox-modal" class="lightbox-modal" role="dialog" aria-modal="true" aria-label="Image preview" hidden>
+    <div class="lightbox-backdrop" id="lightbox-backdrop"></div>
+    <div class="lightbox-content">
+      <div class="lightbox-header">
+        <span id="lightbox-title" class="lightbox-title">Figure</span>
+        <div class="lightbox-actions">
+          <a id="lightbox-download" class="btn btn-secondary btn-sm" download="figure.png" href="#">Download PNG</a>
+          <button id="lightbox-close" type="button" class="icon-btn" aria-label="Close preview">✕</button>
+        </div>
+      </div>
+      <div class="lightbox-body">
+        <img id="lightbox-img" src="" alt="Expanded plot preview" />
+      </div>
+    </div>
+  </div>
+
+  <!-- CodeMirror 5 Scripts -->
+  <script src="https://cdn.jsdelivr.net/npm/codemirror@5.65.18/lib/codemirror.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/codemirror@5.65.18/mode/python/python.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/codemirror@5.65.18/addon/edit/closebrackets.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/codemirror@5.65.18/addon/edit/matchbrackets.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/codemirror@5.65.18/addon/selection/active-line.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/codemirror@5.65.18/addon/comment/comment.min.js"></script>
+
+  <!-- Pyodide Runtime -->
+  <script src="https://cdn.jsdelivr.net/pyodide/v0.27.4/full/pyodide.js"></script>
+
+  <!-- App Logic (strictly relative path) -->
+  <script src="./app.js"></script>
+</body>
+</html>

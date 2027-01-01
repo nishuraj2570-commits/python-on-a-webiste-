@@ -1,0 +1,15 @@
+# OS & editor files
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+.vscode/
+.idea/
+
+# Python artifacts (do NOT ignore nltk_data/, .nojekyll, or paris.jpeg)
+__pycache__/
+*.py[cod]
+*.log
+
+# Node / scratch artifacts
+node_modules/
