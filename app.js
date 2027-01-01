@@ -119,6 +119,37 @@ print("Sentences:", sentences)
 print("Word tokens:", words)
 print('PorterStemmer().stem("studies") ->', stemmed_word)
 `,
+
+    combined: `# Template 6: Combined (statistics + OpenCV + Matplotlib + NLTK)
+import statistics
+import cv2
+import matplotlib.pyplot as plt
+import nltk
+from nltk.tokenize import sent_tokenize, word_tokenize
+from nltk.stem import PorterStemmer
+
+# 1. Statistics
+values = [18, 24, 30, 36, 42]
+print("Stats mean:", f"{statistics.mean(values):.2f}")
+
+# 2. OpenCV with Windows path fallback + grayscale Matplotlib imshow
+img_gray = cv2.imread(r"C:\\Users\\Admin\\Downloads\\paris.jpeg", 0)
+print(f"OpenCV image shape: {img_gray.shape}, dtype: {img_gray.dtype}")
+
+plt.figure(figsize=(7, 5))
+plt.imshow(img_gray, cmap="gray")
+plt.title(f"paris.jpeg (Mean intensity: {img_gray.mean():.1f})")
+plt.axis("off")
+plt.tight_layout()
+plt.show()
+
+# 3. Pre-bundled offline NLTK (CORS-safe)
+nltk.download("popular")
+text = "Paris looks stunning. She studies computer vision and NLP together!"
+print("Sentences:", sent_tokenize(text))
+print("Words:", word_tokenize(text))
+print('PorterStemmer().stem("studies") ->', PorterStemmer().stem("studies"))
+`,
   };
 
   // DOM References
@@ -137,6 +168,7 @@ print('PorterStemmer().stem("studies") ->', stemmed_word)
     badgeMatplotlib: document.getElementById("badge-matplotlib"),
     badgeOpenCV: document.getElementById("badge-opencv"),
     badgeNLTK: document.getElementById("badge-nltk"),
+    btnAddPackage: document.getElementById("btn-add-package"),
     btnClearOutput: document.getElementById("btn-clear-output"),
     btnRun: document.getElementById("btn-run"),
     btnRunLabel: document.getElementById("btn-run-label"),
@@ -1460,6 +1492,103 @@ nltk.downloader.download = _patched_nltk_download
   // =========================================================================
   // Execute Python Code
   // =========================================================================
+  const IMPORT_TO_PYPI = {
+    bs4: "beautifulsoup4",
+    cv2: "opencv-python",
+    dateutil: "python-dateutil",
+    dotenv: "python-dotenv",
+    PIL: "pillow",
+    sklearn: "scikit-learn",
+    yaml: "pyyaml",
+    Crypto: "pycryptodome",
+  };
+
+  async function autoLoadImportsForCode(code, siblingModules) {
+    // 1. Load any Pyodide-bundled scientific packages referenced by the script
+    let showedLoadingToast = false;
+    await pyodide.loadPackagesFromImports(code, {
+      messageCallback: (msg) => {
+        if (!msg) return;
+        const text = String(msg);
+        if (/already loaded/i.test(text)) return;
+        if (/loading|loaded/i.test(text)) {
+          setRuntimeStatus("running", "Loading library…");
+          appendConsole(`[auto-import] ${text}`, "system");
+          if (!showedLoadingToast && /loading/i.test(text)) {
+            showedLoadingToast = true;
+            showToast("Loading imported library…");
+          }
+        }
+      },
+      errorCallback: (msg) => {
+        if (msg) {
+          appendConsole(`[auto-import] ${String(msg)}`, "system");
+        }
+      },
+    });
+
+    // 2. Detect any remaining unresolved top-level imports and try micropip
+    const pyCodeLiteral = JSON.stringify(code);
+    const pyLocalModsLiteral = JSON.stringify(siblingModules);
+    const missingProxy = await pyodide.runPythonAsync(`
+import ast, importlib.util, sys
+
+_local_mods = set(${pyLocalModsLiteral})
+_missing = []
+try:
+    _tree = ast.parse(${pyCodeLiteral})
+    _candidates = []
+    for _node in ast.walk(_tree):
+        if isinstance(_node, ast.Import):
+            for _alias in _node.names:
+                _candidates.append(_alias.name.split(".")[0])
+        elif isinstance(_node, ast.ImportFrom):
+            if _node.level == 0 and _node.module:
+                _candidates.append(_node.module.split(".")[0])
+    for _mod in dict.fromkeys(_candidates):
+        if not _mod or _mod in _local_mods or _mod in sys.builtin_module_names or _mod in sys.modules:
+            continue
+        try:
+            if importlib.util.find_spec(_mod) is None:
+                _missing.append(_mod)
+        except Exception:
+            pass
+except SyntaxError:
+    pass
+_missing
+`);
+    const missingModules = missingProxy ? missingProxy.toJs() : [];
+    if (missingProxy && typeof missingProxy.destroy === "function") {
+      missingProxy.destroy();
+    }
+
+    if (missingModules.length > 0) {
+      const micropip = pyodide.pyimport("micropip");
+      for (const mod of missingModules) {
+        const pkgName = IMPORT_TO_PYPI[mod] || mod;
+        setRuntimeStatus("running", `Loading ${pkgName}…`);
+        appendConsole(`[auto-import] Installing '${pkgName}' via micropip…`, "system");
+        showToast(`Loading library: ${pkgName}…`);
+        try {
+          await micropip.install(pkgName);
+          appendConsole(`[auto-import] Loaded '${pkgName}'.`, "system");
+        } catch (err) {
+          const reason = (err?.message || String(err)).split("\n").pop();
+          appendConsole(`[auto-import] Could not auto-install '${pkgName}': ${reason}`, "system");
+        }
+      }
+      if (typeof micropip.destroy === "function") micropip.destroy();
+    }
+
+    // Ensure Matplotlib remains configured with Agg & inline plt.show() after imports
+    await pyodide.runPythonAsync(`
+import matplotlib
+import matplotlib.pyplot as _mpl_plt
+matplotlib.use("Agg", force=True)
+_mpl_plt.show = _patched_plt_show
+`);
+  }
+
   async function runPythonCode() {
     if (!isReady || isRunning) return;
     const activeFile = getActiveFile();
@@ -1491,10 +1620,14 @@ nltk.downloader.download = _patched_nltk_download
       // Sync all open .py tabs so files can import each other with up-to-date code
       syncTabsToPyodide();
 
-      // Clear leftover figures and refresh import caches for sibling workspace modules
       const siblingModules = workspaceFiles
         .map((f) => f.name.replace(/\.py$/i, ""))
         .filter((mod) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(mod));
+
+      // Automatically load Pyodide packages & pure-Python micropip packages before executing
+      await autoLoadImportsForCode(code, siblingModules);
+
+      // Clear leftover figures and refresh import caches for sibling workspace modules
       const pyFilename = JSON.stringify(activeFile.name);
       const pyModules = JSON.stringify(siblingModules);
       const pyCodeLiteral = JSON.stringify(code);
@@ -2035,6 +2168,13 @@ exec(compile(${pyCodeLiteral}, ${pyFilename}, "exec"), _exec_globals)
 
   el.pkgForm.addEventListener("submit", installExtraPackages);
   el.btnInstallPkg.addEventListener("click", installExtraPackages);
+  if (el.btnAddPackage) {
+    el.btnAddPackage.addEventListener("click", () => {
+      el.pkgInput.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      el.pkgInput.focus();
+      showToast("Enter any pure-Python package name below (or just import it and click Run!)");
+    });
+  }
 
   // Start booting Python 3 in the browser
   initializeIde();

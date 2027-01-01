@@ -1,21 +1,24 @@
-# PyWeb Studio — Browser Python 3 IDE
+# PyWeb Studio — Unified Browser Python 3 IDE
 
-A zero-build, GitHub Pages-ready Python 3 IDE powered by [Pyodide](https://pyodide.org/) and [CodeMirror 5](https://codemirror.net/). Everything runs **100% client-side** inside your browser—user code and exported files are never sent to any server or saved to GitHub.
+A zero-build, iPad-friendly, GitHub Pages-ready Python 3 IDE powered by [Pyodide](https://pyodide.org/) and [CodeMirror 5](https://codemirror.net/). Everything runs **100% client-side** inside your browser—user scripts and exported PNG/PDF files are never uploaded to any server or saved to GitHub.
 
 ## Live Demo
 - **GitHub Pages:** https://nishuraj2570-commits.github.io/python-on-a-webiste-/
 
 ## Features
 - **Zero-build static architecture:** Root-level `index.html`, `style.css`, `app.js`, and `.nojekyll` using strictly relative paths (`./...`).
-- **Multi-file runnable Python tabs:** Pre-created `main.py` and `program2.py` with touch-friendly `+ New File`, rename, and close controls (protecting the last remaining tab). All tabs are synced into Pyodide's virtual working directory before each run so files can `import` each other, and saved locally in `localStorage`.
-- **Local PNG, A4 PDF & iPadOS Share export:** Optional **Title / Question** box + **Download PNG** (`scale: 2`), **Download PDF** (auto-paginated A4 via `jsPDF`), and **Share** (native Web Share API for Save to Photos / Files on iPadOS, with local PNG download fallback). Built on a pure-white print-ready layout containing the header, full code block, console text (including `input()` echoes), and base64 Matplotlib/OpenCV plots.
-- **Pre-loaded Python libraries:** Standard library (`statistics`, etc.), `numpy`, `matplotlib`, `opencv-python` (`cv2`), and `nltk`.
-- **Interactive `input()` support:** Synchronous prompt override that echoes both prompts and entered values directly into the Console.
-- **Inline Matplotlib rendering:** Configured with the `Agg` backend and patched `plt.show()` to render crisp inline PNGs with **Download PNG** and lightbox zoom.
-- **OpenCV & Windows path fallback:** Bundles `paris.jpeg`, supports uploading additional images via the **Files** tab (or drag-and-drop), and automatically maps local OS paths (e.g., `r"C:\Users\Admin\Downloads\paris.jpeg"`) to Pyodide's virtual filesystem.
-- **Offline, CORS-safe NLTK data:** Pre-bundles English `punkt` and `punkt_tab` tokenizers under `./nltk_data/tokenizers/`, mounts them at `/nltk_data`, and patches `nltk.download(...)` to succeed offline without network/CORS errors.
-- **On-demand package installer:** Install additional pure-Python packages anytime via `micropip`.
-- **5 Starter Templates:** `input()` & `statistics.mean()`, `statistics` module, Matplotlib chart, OpenCV `paris.jpeg`, and NLTK tokenization + `PorterStemmer`.
+- **One unified environment (zero switching):**
+  - Auto-loaded on startup with progress indicator: Python stdlib (`statistics`, `math`, `random`, `json`, `csv`, `re`, etc.), `numpy`, `matplotlib`, `opencv-python` (`cv2`), and `nltk`.
+  - Automatic zero-click loading on **Run** via `pyodide.loadPackagesFromImports(code)` for `pandas`, `scipy`, `scikit-learn` (`sklearn`), `Pillow` (`PIL`), `sympy`, `seaborn`, `beautifulsoup4` (`bs4`), `networkx`, `statsmodels`, and more.
+  - Automatic `micropip.install()` fallback for unresolved pure-Python imports (with common alias mapping like `bs4` → `beautifulsoup4`, `sklearn` → `scikit-learn`, `PIL` → `pillow`), plus an optional **`+ Package`** toolbar button.
+- **Multi-file runnable Python tabs:** Pre-created `main.py` and `program2.py` with touch-friendly `+ New File`, rename, and close controls (last tab protected). All open tabs sync into Pyodide's virtual working directory before each run so files can `import` each other, and persist locally in `localStorage`.
+- **iPad-friendly local PNG, A4 PDF & Share export:** Optional **Title / Question** box + **Download PNG** (`scale: 2`), **Download PDF** (auto-paginated A4 via `jsPDF`), and **Share / Photos** (native Web Share API when supported, with local PNG download fallback). Uses a pure-white print-ready layout with the header, full code block, console text (including `input()` echoes), and base64 Matplotlib/OpenCV plots.
+- **Compatibility fixes built in:**
+  - Interactive `input()` override echoing prompts and values to the Console.
+  - Inline Matplotlib `Agg` rendering with patched `plt.show()` and PNG download.
+  - Bundled `paris.jpeg`, **Upload Image** / drag-and-drop in **Files**, and `cv2.imread()` Windows/OS path fallback (`r"C:\Users\Admin\Downloads\paris.jpeg"` → `./paris.jpeg`).
+  - Pre-bundled offline English NLTK `punkt` and `punkt_tab` tokenizers under `./nltk_data/tokenizers/`, mounted at `/nltk_data` with `nltk.download()` monkey-patched to succeed offline.
+- **6 Starter Examples:** `input()` & `statistics.mean()`, `statistics` module, Matplotlib chart, OpenCV `paris.jpeg`, NLTK `PorterStemmer`, and a Combined multi-library example (`statistics` + `cv2` + `matplotlib` + `nltk`).
 
 ## Local Preview
 ```bash

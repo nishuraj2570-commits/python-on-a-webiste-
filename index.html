@@ -92,12 +92,13 @@
             <line x1="16" y1="13" x2="8" y2="13"></line>
             <line x1="16" y1="17" x2="8" y2="17"></line>
           </svg>
-          <select id="template-select" class="template-select" aria-label="Choose a starter template">
+          <select id="template-select" class="template-select" aria-label="Choose a starter example">
             <option value="input_stats">1. input() &amp; statistics.mean()</option>
             <option value="statistics">2. statistics module</option>
             <option value="matplotlib">3. Matplotlib chart</option>
             <option value="opencv">4. OpenCV paris.jpeg</option>
             <option value="nltk">5. NLTK tokenize &amp; PorterStemmer</option>
+            <option value="combined">6. Combined (stats + cv2 + plt + nltk)</option>
           </select>
         </label>
       </div>
@@ -116,6 +117,11 @@
         </div>
 
         <div class="toolbar-actions">
+          <button id="btn-add-package" type="button" class="btn btn-secondary" title="Optional: pre-install an extra Python package via micropip">
+            <span aria-hidden="true">+</span>
+            <span>Package</span>
+          </button>
+
           <button id="btn-clear-output" type="button" class="btn btn-secondary" title="Clear Console &amp; Plots">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <polyline points="3 6 5 6 21 6"></polyline>
@@ -198,7 +204,7 @@
               </svg>
               <span>Download PDF</span>
             </button>
-            <button id="btn-export-share" type="button" class="btn btn-secondary btn-sm btn-export" title="Share / Save PNG to Photos or Files (iPadOS)">
+            <button id="btn-export-share" type="button" class="btn btn-secondary btn-sm btn-export" title="Share / Save PNG to Photos or Files (iPadOS)" aria-label="Share or Save to Photos">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <circle cx="18" cy="5" r="3"></circle>
                 <circle cx="6" cy="12" r="3"></circle>
@@ -206,7 +212,7 @@
                 <line x1="8.59" y1="13.51" x2="15.42" y2="17.49"></line>
                 <line x1="15.41" y1="6.51" x2="8.59" y2="10.49"></line>
               </svg>
-              <span>Share</span>
+              <span>Share / Photos</span>
             </button>
           </div>
         </div>
